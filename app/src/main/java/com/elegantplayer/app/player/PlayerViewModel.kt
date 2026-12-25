@@ -2,11 +2,7 @@ package com.elegantplayer.app.player
 
 import android.app.Application
 import android.content.ComponentName
-import android.content.Context
-import android.content.Intent
-import android.content.ServiceConnection
 import android.net.Uri
-import android.os.IBinder
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
@@ -20,6 +16,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -49,28 +46,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var positionJob: Job? = null
-    private var equalizerBinder: PlayerService.EqualizerBinder? = null
     private var equalizerManager: EqualizerManager? = null
-    private var equalizerServiceBound = false
-    private val equalizerConnection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-            equalizerBinder = service as? PlayerService.EqualizerBinder
-            equalizerBinder?.setEqualizerListener(::attachEqualizer)
-        }
-
-        override fun onServiceDisconnected(name: ComponentName?) {
-            equalizerBinder = null
-            attachEqualizer(null)
-        }
-    }
 
     init {
         connect()
-        val intent = Intent(application, PlayerService::class.java).apply {
-            action = PlayerService.ACTION_BIND_EQUALIZER
+        viewModelScope.launch {
+            EqualizerManagerHolder.current.collect(::attachEqualizer)
         }
-        equalizerServiceBound =
-            application.bindService(intent, equalizerConnection, Context.BIND_AUTO_CREATE)
     }
 
     private fun connect() {
@@ -264,10 +246,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         positionJob?.cancel()
-        equalizerBinder?.setEqualizerListener(null)
-        if (equalizerServiceBound) {
-            getApplication<Application>().unbindService(equalizerConnection)
-        }
         controller?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controller = null

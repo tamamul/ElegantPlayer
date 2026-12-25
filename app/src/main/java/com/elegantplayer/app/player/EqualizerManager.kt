@@ -5,6 +5,17 @@ import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Virtualizer
 import android.util.Log
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+
+object EqualizerManagerHolder {
+    private val _current = MutableStateFlow<EqualizerManager?>(null)
+    val current: StateFlow<EqualizerManager?> = _current
+
+    fun update(manager: EqualizerManager?) {
+        _current.value = manager
+    }
+}
 
 /**
  * Independent audio effects that do NOT rely on system volume.

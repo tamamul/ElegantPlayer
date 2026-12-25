@@ -16,10 +16,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.dp
@@ -166,7 +164,6 @@ private fun EqualizerBand(
                 .fillMaxWidth()
                 .semantics {
                     contentDescription = "$label equalizer band"
-                    role = Role.Slider
                     progressBarRangeInfo = ProgressBarRangeInfo(normalizedValue, 0f..1f)
                     setProgress { requested ->
                         if (enabled) {
