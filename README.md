@@ -8,6 +8,8 @@ Modern, elegant native **Kotlin** media player with iPhone-inspired UI.
 - **Media3 / ExoPlayer** – solid codec support (MP3, AAC, FLAC, Opus, WAV, OGG, DASH, HLS, SmoothStreaming, etc.) via Android MediaCodec
 - **Playback volume control** – adjusts ExoPlayer output directly
 - **Device-supported Equalizer bands** with touch-friendly custom sliders, presets, Bass Boost, and Virtualizer
+- **Persistent music library** – choose one or more folders, index audio into a local library, and play by folder
+- **Saved playback settings** – volume and equalizer settings are restored on the next launch
 - **Foreground media service** with MediaSession (lockscreen / notification controls, Bluetooth, etc.)
 - **ABI optimization** – only `armeabi-v7a` + `arm64-v8a` (no x86 bloat). Universal APK + per-ABI splits produced
 - **R8 full mode + resource shrinking** for smaller release builds
@@ -74,6 +76,7 @@ ElegantPlayer/
 │   ├── src/main/java/com/elegantplayer/app/
 │   │   ├── MainActivity.kt
 │   │   ├── ElegantPlayerApp.kt
+│   │   ├── library/        # SAF folder scanner and local music database
 │   │   ├── player/          # ExoPlayer service, EQ, ViewModel
 │   │   └── ui/              # Compose screens, theme, components
 │   └── build.gradle.kts     # ABI filters, signing, Media3 deps
