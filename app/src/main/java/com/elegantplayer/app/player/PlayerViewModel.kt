@@ -29,7 +29,7 @@ data class PlayerUiState(
     val positionMs: Long = 0L,
     val bufferedMs: Long = 0L,
     val isConnected: Boolean = false,
-    val volumeBoostPercent: Int = 0, // 0..100 independent of system volume
+    val volumePercent: Int = 100,
     val eqEnabled: Boolean = true,
     val currentPresetName: String = "Flat",
     val bandLevels: List<Float> = emptyList(), // normalized 0..1 for UI
@@ -64,7 +64,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         controllerFuture?.addListener({
             controller = controllerFuture?.get()
             controller?.addListener(playerListener)
-            _uiState.update { it.copy(isConnected = true) }
+            _uiState.update {
+                it.copy(
+                    isConnected = true,
+                    volumePercent = ((controller?.volume ?: 1f) * 100).toInt().coerceIn(0, 100)
+                )
+            }
             startPositionUpdates()
         }, MoreExecutors.directExecutor())
     }
@@ -72,6 +77,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _uiState.update { it.copy(isPlaying = isPlaying) }
+        }
+
+        override fun onVolumeChanged(volume: Float) {
+            _uiState.update {
+                it.copy(volumePercent = (volume * 100).toInt().coerceIn(0, 100))
+            }
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -162,11 +173,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         controller?.play()
     }
 
-    // Independent volume boost (0..100 maps to 0..2000 mB roughly)
-    fun setVolumeBoost(percent: Int) {
+    fun setVolumePercent(percent: Int) {
         val p = percent.coerceIn(0, 100)
-        equalizerManager?.setVolumeBoost(p * 20)
-        _uiState.update { it.copy(volumeBoostPercent = p) }
+        controller?.volume = p / 100f
+        _uiState.update { it.copy(volumePercent = p) }
     }
 
     fun setEqBand(band: Int, normalized: Float) {
@@ -191,14 +201,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
         } ?: emptyList()
         val frequencies = equalizerManager?.bandFrequencies.orEmpty()
-        val appliedVolume = (preset.volumeBoostMb / 20).coerceIn(0, 100)
-        equalizerManager?.setVolumeBoost(appliedVolume * 20)
         _uiState.update {
             it.copy(
                 currentPresetName = preset.name,
                 bandLevels = normalized,
-                bandFrequencies = frequencies,
-                volumeBoostPercent = appliedVolume
+                bandFrequencies = frequencies
             )
         }
     }
@@ -230,7 +237,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         manager.setEnabled(currentState.eqEnabled)
-        manager.setVolumeBoost(currentState.volumeBoostPercent * 20)
         val appliedLevels = manager.bandFrequencies.indices.map { band ->
             ((manager.getBandLevel(band) - range[0]).toFloat() / (range[1] - range[0]))
                 .coerceIn(0f, 1f)

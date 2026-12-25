@@ -6,15 +6,19 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.elegantplayer.app.MainActivity
 
+@OptIn(UnstableApi::class)
 class PlayerService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
     private var player: ExoPlayer? = null
+    private var equalizerSessionId = C.AUDIO_SESSION_ID_UNSET
     var equalizerManager: EqualizerManager? = null
         private set
 
@@ -31,13 +35,14 @@ class PlayerService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
             .also { exo ->
+                val audioSessionId = Util.generateAudioSessionIdV21(this)
+                if (audioSessionId > 0) {
+                    exo.setAudioSessionId(audioSessionId)
+                    updateEqualizerManager(audioSessionId)
+                }
                 exo.addListener(object : Player.Listener {
                     override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                        equalizerManager?.release()
-                        equalizerManager = audioSessionId
-                            .takeIf { it > 0 }
-                            ?.let(::EqualizerManager)
-                        EqualizerManagerHolder.update(equalizerManager)
+                        updateEqualizerManager(audioSessionId)
                     }
                 })
             }
@@ -61,6 +66,7 @@ class PlayerService : MediaSessionService() {
     override fun onDestroy() {
         equalizerManager?.release()
         equalizerManager = null
+        equalizerSessionId = C.AUDIO_SESSION_ID_UNSET
         EqualizerManagerHolder.update(null)
         mediaSession?.run {
             player.release()
@@ -89,4 +95,13 @@ class PlayerService : MediaSessionService() {
     }
 
     fun getPlayer(): ExoPlayer? = player
+
+    private fun updateEqualizerManager(audioSessionId: Int) {
+        if (audioSessionId <= 0 || audioSessionId == equalizerSessionId) return
+
+        equalizerManager?.release()
+        equalizerSessionId = audioSessionId
+        equalizerManager = EqualizerManager(audioSessionId)
+        EqualizerManagerHolder.update(equalizerManager)
+    }
 }

@@ -6,7 +6,7 @@ Modern, elegant native **Kotlin** media player with iPhone-inspired UI.
 
 - **Jetpack Compose + Material 3** – clean, minimal iOS-style interface (dark/light)
 - **Media3 / ExoPlayer** – solid codec support (MP3, AAC, FLAC, Opus, WAV, OGG, DASH, HLS, SmoothStreaming, etc.) via Android MediaCodec
-- **Independent volume boost** – uses `LoudnessEnhancer`, does **not** depend on system volume
+- **Playback volume control** – adjusts ExoPlayer output directly
 - **Device-supported Equalizer bands** with touch-friendly custom sliders, presets, Bass Boost, and Virtualizer
 - **Foreground media service** with MediaSession (lockscreen / notification controls, Bluetooth, etc.)
 - **ABI optimization** – only `armeabi-v7a` + `arm64-v8a` (no x86 bloat). Universal APK + per-ABI splits produced

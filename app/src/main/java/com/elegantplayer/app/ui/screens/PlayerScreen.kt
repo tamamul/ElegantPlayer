@@ -168,7 +168,7 @@ fun PlayerScreen(
 
             Spacer(Modifier.height(24.dp))
 
-            // Independent volume boost (not system volume)
+            // Player output volume
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -176,19 +176,19 @@ fun PlayerScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "Volume Boost",
+                        "Volume",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        "${state.volumeBoostPercent}%",
+                        "${state.volumePercent}%",
                         style = MaterialTheme.typography.labelMedium,
                         color = ElegantAccent
                     )
                 }
                 Slider(
-                    value = state.volumeBoostPercent.toFloat(),
-                    onValueChange = { viewModel.setVolumeBoost(it.toInt()) },
+                    value = state.volumePercent.toFloat(),
+                    onValueChange = { viewModel.setVolumePercent(it.toInt()) },
                     valueRange = 0f..100f,
                     colors = SliderDefaults.colors(
                         thumbColor = ElegantAccent,
@@ -196,7 +196,7 @@ fun PlayerScreen(
                     )
                 )
                 Text(
-                    "Independent of system volume • uses LoudnessEnhancer",
+                    "Playback volume",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                 )
