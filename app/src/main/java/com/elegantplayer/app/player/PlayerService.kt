@@ -2,7 +2,8 @@ package com.elegantplayer.app.player
 
 import android.app.PendingIntent
 import android.content.Intent
-import android.os.Bundle
+import android.os.Binder
+import android.os.IBinder
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -10,13 +11,21 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
-import com.elegantplayer.app.ElegantPlayerApp
 import com.elegantplayer.app.MainActivity
 
 class PlayerService : MediaSessionService() {
 
+    inner class EqualizerBinder : Binder() {
+        fun setEqualizerListener(listener: ((EqualizerManager?) -> Unit)?) {
+            equalizerListener = listener
+            listener?.invoke(equalizerManager)
+        }
+    }
+
     private var mediaSession: MediaSession? = null
     private var player: ExoPlayer? = null
+    private val equalizerBinder = EqualizerBinder()
+    private var equalizerListener: ((EqualizerManager?) -> Unit)? = null
     var equalizerManager: EqualizerManager? = null
         private set
 
@@ -36,7 +45,10 @@ class PlayerService : MediaSessionService() {
                 exo.addListener(object : Player.Listener {
                     override fun onAudioSessionIdChanged(audioSessionId: Int) {
                         equalizerManager?.release()
-                        equalizerManager = EqualizerManager(audioSessionId)
+                        equalizerManager = audioSessionId
+                            .takeIf { it > 0 }
+                            ?.let(::EqualizerManager)
+                        equalizerListener?.invoke(equalizerManager)
                     }
                 })
             }
@@ -57,9 +69,19 @@ class PlayerService : MediaSessionService() {
         return mediaSession
     }
 
+    override fun onBind(intent: Intent): IBinder? {
+        return if (intent.action == ACTION_BIND_EQUALIZER) {
+            equalizerBinder
+        } else {
+            super.onBind(intent)
+        }
+    }
+
     override fun onDestroy() {
         equalizerManager?.release()
         equalizerManager = null
+        equalizerListener?.invoke(null)
+        equalizerListener = null
         mediaSession?.run {
             player.release()
             release()
@@ -87,4 +109,9 @@ class PlayerService : MediaSessionService() {
     }
 
     fun getPlayer(): ExoPlayer? = player
+
+    companion object {
+        const val ACTION_BIND_EQUALIZER =
+            "com.elegantplayer.app.player.action.BIND_EQUALIZER"
+    }
 }

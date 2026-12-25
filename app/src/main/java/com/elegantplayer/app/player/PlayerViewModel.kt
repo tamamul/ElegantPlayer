@@ -2,7 +2,11 @@ package com.elegantplayer.app.player
 
 import android.app.Application
 import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
 import android.net.Uri
+import android.os.IBinder
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
@@ -31,7 +35,8 @@ data class PlayerUiState(
     val volumeBoostPercent: Int = 0, // 0..100 independent of system volume
     val eqEnabled: Boolean = true,
     val currentPresetName: String = "Flat",
-    val bandLevels: List<Float> = List(10) { 0.5f }, // normalized 0..1 for UI
+    val bandLevels: List<Float> = emptyList(), // normalized 0..1 for UI
+    val bandFrequencies: List<Int> = emptyList(),
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     val shuffleMode: Boolean = false
 )
@@ -44,12 +49,28 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var positionJob: Job? = null
-
-    // Reference to service for EQ (bound via controller session extras or direct bind in production)
+    private var equalizerBinder: PlayerService.EqualizerBinder? = null
     private var equalizerManager: EqualizerManager? = null
+    private var equalizerServiceBound = false
+    private val equalizerConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            equalizerBinder = service as? PlayerService.EqualizerBinder
+            equalizerBinder?.setEqualizerListener(::attachEqualizer)
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            equalizerBinder = null
+            attachEqualizer(null)
+        }
+    }
 
     init {
         connect()
+        val intent = Intent(application, PlayerService::class.java).apply {
+            action = PlayerService.ACTION_BIND_EQUALIZER
+        }
+        equalizerServiceBound =
+            application.bindService(intent, equalizerConnection, Context.BIND_AUTO_CREATE)
     }
 
     private fun connect() {
@@ -167,27 +188,35 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setEqBand(band: Int, normalized: Float) {
+        val safeNormalized = normalized.coerceIn(0f, 1f)
         val range = equalizerManager?.getBandLevelRange() ?: shortArrayOf(-1500, 1500)
-        val level = (range[0] + normalized * (range[1] - range[0])).toInt().toShort()
+        val level = (range[0] + safeNormalized * (range[1] - range[0])).toInt().toShort()
         equalizerManager?.setBandLevel(band, level)
         _uiState.update { state ->
             val newLevels = state.bandLevels.toMutableList()
-            if (band in newLevels.indices) newLevels[band] = normalized
-            state.copy(bandLevels = newLevels)
+            if (band in newLevels.indices) newLevels[band] = safeNormalized
+            state.copy(bandLevels = newLevels, currentPresetName = "Custom")
         }
     }
 
     fun applyPreset(preset: EqualizerManager.EqPreset) {
         equalizerManager?.applyPreset(preset)
         val range = equalizerManager?.getBandLevelRange() ?: shortArrayOf(-1500, 1500)
-        val normalized = preset.gains.map { g ->
-            ((g - range[0]).toFloat() / (range[1] - range[0])).coerceIn(0f, 1f)
-        }
+        val normalized = equalizerManager?.let { manager ->
+            manager.bandFrequencies.indices.map { band ->
+                val level = manager.getBandLevel(band)
+                ((level - range[0]).toFloat() / (range[1] - range[0])).coerceIn(0f, 1f)
+            }
+        } ?: emptyList()
+        val frequencies = equalizerManager?.bandFrequencies.orEmpty()
+        val appliedVolume = (preset.volumeBoostMb / 20).coerceIn(0, 100)
+        equalizerManager?.setVolumeBoost(appliedVolume * 20)
         _uiState.update {
             it.copy(
                 currentPresetName = preset.name,
                 bandLevels = normalized,
-                volumeBoostPercent = (preset.volumeBoostMb / 20).coerceIn(0, 100)
+                bandFrequencies = frequencies,
+                volumeBoostPercent = appliedVolume
             )
         }
     }
@@ -200,10 +229,45 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     /** Call this after service is bound / audio session is known */
     fun attachEqualizer(manager: EqualizerManager?) {
         equalizerManager = manager
+        if (manager == null) {
+            _uiState.update { it.copy(bandLevels = emptyList(), bandFrequencies = emptyList()) }
+            return
+        }
+        val currentState = _uiState.value
+        EqualizerManager.PRESETS.firstOrNull { it.name == currentState.currentPresetName }
+            ?.let(manager::applyPreset)
+        val range = manager.getBandLevelRange()
+        val levels = manager.bandFrequencies.indices.map { band ->
+            ((manager.getBandLevel(band) - range[0]).toFloat() / (range[1] - range[0]))
+                .coerceIn(0f, 1f)
+        }
+        if (currentState.currentPresetName == "Custom") {
+            currentState.bandLevels.forEachIndexed { band, normalized ->
+                val level = (range[0] + normalized * (range[1] - range[0])).toInt().toShort()
+                manager.setBandLevel(band, level)
+            }
+        }
+        manager.setEnabled(currentState.eqEnabled)
+        manager.setVolumeBoost(currentState.volumeBoostPercent * 20)
+        val appliedLevels = manager.bandFrequencies.indices.map { band ->
+            ((manager.getBandLevel(band) - range[0]).toFloat() / (range[1] - range[0]))
+                .coerceIn(0f, 1f)
+        }
+        _uiState.update {
+            it.copy(
+                bandLevels = if (currentState.currentPresetName == "Custom") appliedLevels else levels,
+                bandFrequencies = manager.bandFrequencies,
+                eqEnabled = manager.isEnabled()
+            )
+        }
     }
 
     override fun onCleared() {
         positionJob?.cancel()
+        equalizerBinder?.setEqualizerListener(null)
+        if (equalizerServiceBound) {
+            getApplication<Application>().unbindService(equalizerConnection)
+        }
         controller?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controller = null

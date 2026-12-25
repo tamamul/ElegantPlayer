@@ -4,6 +4,7 @@ import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Virtualizer
+import android.util.Log
 
 /**
  * Independent audio effects that do NOT rely on system volume.
@@ -16,32 +17,44 @@ class EqualizerManager(audioSessionId: Int) {
     private var virtualizer: Virtualizer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
 
-    // 10-band typical centers (Hz)
-    val bandFrequencies = intArrayOf(31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
-
-    // Current gains in millibels (-1500 .. +1500 typical)
-    private val currentGains = FloatArray(10) { 0f }
+    val bandFrequencies: List<Int>
+        get() = equalizer?.let { eq ->
+            (0 until eq.numberOfBands).map { band ->
+                eq.getCenterFreq(band.toShort()).coerceAtLeast(0) / 1000
+            }
+        } ?: emptyList()
 
     init {
-        try {
+        initializeEffect("equalizer") {
             equalizer = Equalizer(0, audioSessionId).apply {
                 enabled = true
             }
+        }
+        initializeEffect("bass boost") {
             bassBoost = BassBoost(0, audioSessionId).apply {
                 enabled = false
                 setStrength(0)
             }
+        }
+        initializeEffect("virtualizer") {
             virtualizer = Virtualizer(0, audioSessionId).apply {
                 enabled = false
                 setStrength(0)
             }
+        }
+        initializeEffect("volume boost") {
             loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply {
                 setTargetGain(0)
                 enabled = true
             }
+        }
+    }
+
+    private inline fun initializeEffect(name: String, create: () -> Unit) {
+        try {
+            create()
         } catch (e: Exception) {
-            // Some devices restrict audio effects
-            e.printStackTrace()
+            Log.w(TAG, "Unable to initialize $name for audio session", e)
         }
     }
 
@@ -55,8 +68,8 @@ class EqualizerManager(audioSessionId: Int) {
     fun setBandLevel(band: Int, levelMillibel: Short) {
         equalizer?.let {
             if (band in 0 until it.numberOfBands) {
-                it.setBandLevel(band.toShort(), levelMillibel)
-                if (band < currentGains.size) currentGains[band] = levelMillibel.toFloat()
+                val range = it.bandLevelRange
+                it.setBandLevel(band.toShort(), levelMillibel.coerceIn(range[0], range[1]))
             }
         }
     }
@@ -89,8 +102,20 @@ class EqualizerManager(audioSessionId: Int) {
     }
 
     fun applyPreset(preset: EqPreset) {
-        preset.gains.forEachIndexed { index, gain ->
-            setBandLevel(index, gain)
+        val sourceFrequencies = intArrayOf(31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
+        bandFrequencies.forEachIndexed { band, frequency ->
+            val upperIndex = sourceFrequencies.indexOfFirst { it >= frequency }
+                .takeIf { it >= 0 } ?: sourceFrequencies.lastIndex
+            val lowerIndex = (upperIndex - 1).coerceAtLeast(0)
+            val lowerFrequency = sourceFrequencies[lowerIndex].toFloat()
+            val upperFrequency = sourceFrequencies[upperIndex].toFloat()
+            val fraction = if (upperIndex == lowerIndex) 0f else {
+                ((kotlin.math.ln(frequency.coerceAtLeast(1).toFloat()) - kotlin.math.ln(lowerFrequency)) /
+                    (kotlin.math.ln(upperFrequency) - kotlin.math.ln(lowerFrequency))).coerceIn(0f, 1f)
+            }
+            val gain = preset.gains[lowerIndex] +
+                (preset.gains[upperIndex] - preset.gains[lowerIndex]) * fraction
+            setBandLevel(band, gain.toInt().toShort())
         }
         setBassBoost(preset.bassBoost)
         setVirtualizer(preset.virtualizer)
@@ -125,6 +150,8 @@ class EqualizerManager(audioSessionId: Int) {
     }
 
     companion object {
+        private const val TAG = "EqualizerManager"
+
         val PRESETS = listOf(
             EqPreset("Flat", ShortArray(10) { 0 }),
             EqPreset("Bass Booster", shortArrayOf(600, 500, 300, 100, 0, 0, 0, 0, 0, 0), bassBoost = 400),
