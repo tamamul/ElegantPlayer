@@ -2,92 +2,71 @@ name: Build Signed APK / AAB
 
 on:
   push:
-    branches: [ main, master ]
-    tags: [ 'v*' ]
-  pull_request:
-    branches: [ main, master ]
+    branches: [main, master]
+    tags: ['v*']
   workflow_dispatch:
 
-env:
-  JAVA_VERSION: '17'
+permissions:
+  contents: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write   # needed for release upload
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up JDK ${{ env.JAVA_VERSION }}
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
-          java-version: ${{ env.JAVA_VERSION }}
-          distribution: 'temurin'
+          distribution: temurin
+          java-version: '17'
           cache: gradle
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
-
-      # ---------- Signing setup ----------
-      # Store these as GitHub Secrets (Settings → Secrets and variables → Actions):
-      #   KEYSTORE_BASE64   – base64 of your .jks / .keystore file
-      #   KEYSTORE_PASSWORD
-      #   KEY_ALIAS
-      #   KEY_PASSWORD
-      - name: Decode keystore
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+      - name: Setup signing key
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > app/release.keystore
-          cat > keystore.properties << EOF
-          storeFile=app/release.keystore
-          storePassword=${{ secrets.KEYSTORE_PASSWORD }}
-          keyAlias=${{ secrets.KEY_ALIAS }}
-          keyPassword=${{ secrets.KEY_PASSWORD }}
+          if gh api repos/$GITHUB_REPOSITORY/contents/release.jks?ref=signing-key --jq .content > key.b64 2>/dev/null; then
+            base64 -d key.b64 > app/release.jks
+          else
+            keytool -genkeypair \
+              -keystore app/release.jks \
+              -storepass android \
+              -keypass android \
+              -alias elegantplayer \
+              -keyalg RSA -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=ElegantPlayer,O=MARSA,C=ID"
+
+            gh api repos/$GITHUB_REPOSITORY/git/refs \
+              -f ref=refs/heads/signing-key \
+              -f sha="$GITHUB_SHA"
+
+            base64 -w0 app/release.jks > key.b64
+            gh api repos/$GITHUB_REPOSITORY/contents/release.jks \
+              -f message="Save signing key" \
+              -f branch=signing-key \
+              -f content="$(cat key.b64)"
+          fi
+
+          cat > keystore.properties <<EOF
+          storeFile=release.jks
+          storePassword=android
+          keyAlias=elegantplayer
+          keyPassword=android
           EOF
 
-      - name: Build Debug APK (always)
-        run: ./gradlew assembleDebug --stacktrace
+      - name: Build
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug assembleRelease bundleRelease
 
-      - name: Build Release (signed when secrets present)
-        run: ./gradlew assembleRelease bundleRelease --stacktrace
-
-      # ---------- Upload artifacts ----------
-      - name: Upload Debug APK
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: ElegantPlayer-debug
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: warn
-          retention-days: 14
+          name: ElegantPlayer-APK
+          path: app/build/outputs/apk/**/*.apk
 
-      - name: Upload Release APKs (ABI splits + universal)
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: ElegantPlayer-release-apk
-          path: |
-            app/build/outputs/apk/release/*.apk
-          if-no-files-found: warn
-          retention-days: 30
-
-      - name: Upload Release AAB
-        uses: actions/upload-artifact@v4
-        with:
-          name: ElegantPlayer-release-aab
+          name: ElegantPlayer-AAB
           path: app/build/outputs/bundle/release/*.aab
-          if-no-files-found: warn
-          retention-days: 30
-
-      # Optional: create GitHub Release on tag
-      - name: Create Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            app/build/outputs/apk/release/*.apk
-            app/build/outputs/bundle/release/*.aab
-          generate_release_notes: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
