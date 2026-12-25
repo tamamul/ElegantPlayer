@@ -245,6 +245,7 @@ fun PlayerScreen(
                 }
         }
     }
+    }
 
     if (showEq) {
         EqualizerSheet(
